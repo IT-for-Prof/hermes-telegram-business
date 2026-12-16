@@ -166,11 +166,13 @@ class BusinessModeManager:
         self._debounce_tasks: Dict[str, asyncio.Task] = {}
         self._debounce_buffers: Dict[str, Dict[str, Any]] = {}
 
-        # Owner DMs that are in "next message = edited reply" mode.
-        # Keyed by owner_chat_id → draft_id awaiting the override text.
-        self._edit_capture: Dict[str, int] = {}
+        # Owner DMs in "next message = edited reply" mode, one stack per owner chat
+        # (most recent Edit first). A plain owner_chat_id → draft_id dict lost the
+        # earlier draft when the owner tapped Edit on a second draft: only the last
+        # tap survived and the first draft was never deliverable.
+        self._edit_capture: Dict[str, List[int]] = {}
         # Owner DMs waiting for a gist (text or voice): owner_chat_id → conn_id, chat_id, origin, card_id.
-        # One capture of either kind per owner chat; a new tap replaces the old one.
+        # A gist tap replaces the owner chat's Edit captures and an Edit tap its gist capture.
         self._gist_capture: Dict[str, Dict[str, Any]] = {}
         self._edit_markup = edit_markup  # (chat_id, message_id, reply_markup): a card's buttons off and on
 
@@ -367,9 +369,11 @@ class BusinessModeManager:
         self._cancel_debounce(key)
         self._debounce_buffers.pop(key, None)
         self._db.supersede_pending_telegram_business_drafts(conn_id, customer_chat_id, owner_text)
-        for owner_chat, draft_id in list(self._edit_capture.items()):
-            draft = self._db.get_telegram_business_draft(draft_id)
-            if draft and draft["connection_id"] == conn_id and draft["customer_chat_id"] == customer_chat_id:
+        for owner_chat, stack in list(self._edit_capture.items()):
+            stack[:] = [d for d in stack if not ((draft := self._db.get_telegram_business_draft(d))
+                                                 and draft["connection_id"] == conn_id
+                                                 and draft["customer_chat_id"] == customer_chat_id)]
+            if not stack:
                 self._edit_capture.pop(owner_chat, None)
         for owner_chat, cap in list(self._gist_capture.items()):
             if cap["conn_id"] == conn_id and cap["chat_id"] == customer_chat_id:
@@ -660,7 +664,7 @@ class BusinessModeManager:
 
         if choice == CHOICE_EDIT:
             self._gist_capture.pop(str(conn["owner_chat_id"]), None)
-            self._edit_capture[str(conn["owner_chat_id"])] = draft_id
+            self._edit_capture.setdefault(str(conn["owner_chat_id"]), []).append(draft_id)
             await answer(text="✎ Send me the text to deliver")
             try:
                 await edit_message_text(
@@ -739,7 +743,11 @@ class BusinessModeManager:
         Returns True if the message was consumed by the edit-capture flow
         (so the caller shouldn't dispatch it to the normal command path).
         """
-        draft_id = self._edit_capture.pop(str(owner_chat_id), None)
+        owner_key = str(owner_chat_id)
+        capture = self._edit_capture.get(owner_key) or []
+        draft_id = capture.pop() if capture else None
+        if not capture:
+            self._edit_capture.pop(owner_key, None)
         if draft_id is None:
             if str(owner_chat_id) in self._gist_capture:
                 return await self._take_gist(str(owner_chat_id), text)
@@ -748,7 +756,7 @@ class BusinessModeManager:
         override = (text or "").strip()
         if not override:
             # Empty edit attempt → restore capture and let the user retry.
-            self._edit_capture[str(owner_chat_id)] = draft_id
+            self._edit_capture.setdefault(owner_key, []).append(draft_id)
             try:
                 await self._send(
                     chat_id=int(owner_chat_id),
