@@ -1104,15 +1104,16 @@ class TestCallbackDispatch:
         past it; without a claim the customer gets the reply twice.
         """
         release = asyncio.Event()
-        calls: List[Dict[str, Any]] = []
 
-        async def _slow_send(**kw):
-            calls.append(kw)
-            if kw.get("chat_id") == 200:  # customer send: hold until released
-                await release.wait()
-            return SimpleNamespace(message_id=1)
+        class _SlowSend(_SentRecorder):
+            async def __call__(self, **kw):
+                self.calls.append(kw)
+                if kw.get("chat_id") == 200:  # customer send: hold until released
+                    await release.wait()
+                return SimpleNamespace(message_id=1)
 
-        mgr, _ = _make_manager(db, send_recorder=_slow_send)
+        mgr, sender = _make_manager(db, send_recorder=_SlowSend())
+        calls = sender.calls
         await mgr.handle_connection_update(_fake_business_connection())
         await mgr.handle_business_message(_fake_business_message())
         did = db.get_pending_telegram_business_drafts_for_owner("100")[0]["draft_id"]
@@ -1123,12 +1124,12 @@ class TestCallbackDispatch:
         async def _edit(**kw): pass
 
         first = asyncio.create_task(mgr.handle_callback(
-            data=f"bd:send:{did}", caller_user_id="42",
+            data=f"bd:v1:{did}", caller_user_id="42",
             answer=_answer, edit_message_text=_edit,
         ))
         await asyncio.sleep(0)
         second = asyncio.create_task(mgr.handle_callback(
-            data=f"bd:send:{did}", caller_user_id="42",
+            data=f"bd:v1:{did}", caller_user_id="42",
             answer=_answer, edit_message_text=_edit,
         ))
         await asyncio.sleep(0)
