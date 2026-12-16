@@ -35,10 +35,11 @@ The gist also works without a card: tell the Hermes agent in the bot DM "Carol: 
 - **No auto-send exists.** Every reply requires an owner button tap, even when `can_reply` is granted.
 - **Owner-only buttons.** Callbacks are authorized against the connection's `owner_user_id`; anyone else gets `⛔`.
 - **Owner-only connections (`allowed_owner_ids`).** Any Telegram Premium user who knows the bot's name can add it as their chatbot; without this setting every such connection is served on your model. With it, other accounts are refused and logged.
-- **Drafts expire after 24h** (configurable). Stale buttons no-op.
+- **Drafts expire after 24h** (configurable). The TTL is checked where drafts are acted on — a button press or an edit override on an aged-out draft is rejected and the draft is settled as expired.
 - **Without `can_reply`, the number buttons are hidden** — you're told to copy/paste manually instead of getting a button that silently fails.
 - **Typing bursts coalesce** — messages within the debounce window accumulate into one draft (an edit replaces its part), one draft per coherent thought.
 - **Only the other party is drafted.** Telegram delivers both sides of a Business chat: the owner's own messages and the bot's Send/Edit echoes are logged as context but never drafted. When the owner answers by hand, the chat's queued/pending draft is withdrawn so a stale Send can't double-reply. Messages from other bots (`from_user.is_bot`, incl. this bot's own DMs to the owner) are neither logged nor drafted.
+- **Plugin state is owner-only.** `state.db` (customer conversations + drafts) and its directory are created readable and writable only by your user account on POSIX filesystems — a no-op on Windows, where your home directory's ACL already limits access.
 
 ## Requirements
 
@@ -107,7 +108,7 @@ Plugin-owned SQLite at `~/.hermes/telegram-business/state.db` (three tables: con
 python3 -m pytest
 ```
 
-65 tests covering connection lifecycle, owner/bot message handling, the chat log, edits, config, draft supersession, debounce coalescing, all three button paths, edit capture, owner-scoped callback authorization, and `/biz` subcommands. No network, no live Telegram.
+The suite covers connection lifecycle, owner/bot message handling, the chat log, edits, config, draft supersession, debounce coalescing, all button paths, edit capture (including drafts that aged out before the override arrives), owner-scoped callback authorization, and `/biz` subcommands. No network, no live Telegram.
 
 ## Credits
 
