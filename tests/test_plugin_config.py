@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pytest
 
 from telegram_business_plugin import _as_float, _as_int
 
